@@ -16,9 +16,9 @@ import {
   parseURLOrPath,
   parseLocalURLPath,
 } from '@docusaurus/utils';
-import {imageSizeFromFile} from 'image-size/fromFile';
+import {imageSize} from 'image-size';
 import logger from '@docusaurus/logger';
-import {pathExists} from '@docusaurus/fs';
+import {pathExists, readFilePrefix} from '@docusaurus/fs';
 import {
   assetRequireAttributeValue,
   formatNodePositionExtraMessage,
@@ -81,6 +81,19 @@ function asFunction(
 
 type Target = [node: Image, index: number, parent: Parent];
 
+// image-size/fromFile uses node:fs directly with a broken queue that opens all
+// files concurrently, causing EMFILE on large sites. Reading up to 512 KiB
+// (image-size's MaxInputSize) via @docusaurus/fs bounds open file handles.
+const MaxImageHeaderBytes = 512 * 1024;
+
+async function getImageSize(imagePath: string) {
+  const headerBytes = await readFilePrefix(imagePath, MaxImageHeaderBytes);
+  if (headerBytes.length === 0) {
+    throw new Error('Empty file');
+  }
+  return imageSize(headerBytes);
+}
+
 async function toImageRequireNode(
   [node]: Target,
   imagePath: string,
@@ -126,7 +139,7 @@ async function toImageRequireNode(
   }
 
   try {
-    const size = (await imageSizeFromFile(imagePath))!;
+    const size = await getImageSize(imagePath);
     if (size.width) {
       attributes.push({
         type: 'mdxJsxAttribute',

@@ -8,10 +8,13 @@
 // Small helpers to replace fs-extra APIs, with the same semantics.
 
 import fsCallback from 'node:fs';
+import nodeFs from 'node:fs/promises';
 import path from 'node:path';
 import {promisify} from 'node:util';
 import logger from '@docusaurus/logger';
 import {fs} from './fs';
+import {queueFileOperation} from './queue';
+import type {FileHandle} from 'node:fs/promises';
 
 /**
  * Checks if a file or directory exists, without throwing.
@@ -74,4 +77,57 @@ export async function readJSON(filePath: string): Promise<unknown> {
  */
 export async function realpath(filePath: string): Promise<string> {
   return promisify(fsCallback.realpath)(filePath);
+}
+
+async function readHandlePrefix(
+  handle: FileHandle,
+  maxBytes: number,
+): Promise<Uint8Array> {
+  const {size} = await handle.stat();
+  const length = Math.min(size, maxBytes);
+  if (length <= 0) {
+    return new Uint8Array(0);
+  }
+  const bytes = new Uint8Array(length);
+  let bytesReadTotal = 0;
+  while (bytesReadTotal < length) {
+    const {bytesRead} = await handle.read(
+      bytes,
+      bytesReadTotal,
+      length - bytesReadTotal,
+      bytesReadTotal,
+    );
+    if (bytesRead === 0) {
+      return bytes.slice(0, bytesReadTotal);
+    }
+    bytesReadTotal += bytesRead;
+  }
+  return bytes;
+}
+
+/**
+ * Reads at most the first `maxBytes` bytes of a file through the shared file
+ * operation queue, closing the handle before releasing the queue slot.
+ */
+export async function readFilePrefix(
+  filePath: string,
+  maxBytes: number,
+): Promise<Uint8Array> {
+  if (
+    maxBytes < 0 ||
+    Number.isNaN(maxBytes) ||
+    (!Number.isInteger(maxBytes) && maxBytes !== Infinity)
+  ) {
+    throw new RangeError(
+      `maxBytes must be a non-negative integer or Infinity, got ${maxBytes}`,
+    );
+  }
+  return queueFileOperation(async () => {
+    const handle = await nodeFs.open(filePath, 'r');
+    try {
+      return await readHandlePrefix(handle, maxBytes);
+    } finally {
+      await handle.close();
+    }
+  });
 }

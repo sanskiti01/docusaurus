@@ -6,4 +6,10 @@
  */
 
 export {fs} from './fs';
-export {pathExists, outputFile, readJSON, realpath} from './fsUtils';
+export {
+  pathExists,
+  outputFile,
+  readFilePrefix,
+  readJSON,
+  realpath,
+} from './fsUtils';
